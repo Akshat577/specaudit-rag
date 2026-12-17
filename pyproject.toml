@@ -1,0 +1,54 @@
+[project]
+name = "specaudit-rag"
+version = "0.1.0"
+description = "SpecAudit RAG: Hybrid Retrieval (Dense + Sparse RRF), Cross-Encoder Reranking, Abstention Guardrails, and Automated Evaluation Harness for Technical Specifications"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "fastapi>=0.115.0",
+    "uvicorn[standard]>=0.32.0",
+    "pydantic>=2.9.0",
+    "pydantic-settings>=2.6.0",
+    "qdrant-client>=1.12.0",
+    "fastembed>=0.4.0",
+    "rank-bm25>=0.2.2",
+    "pypdf>=5.0.0",
+    "python-multipart>=0.0.12",
+    "httpx>=0.27.0",
+    "numpy>=1.26.0",
+    "rich>=13.9.0",
+    "typer>=0.13.0",
+]
+
+[project.optional-dependencies]
+llm = [
+    "openai>=1.55.0",
+    "google-genai>=1.0.0",
+    "ragas>=0.2.0",
+    "langfuse>=2.50.0",
+]
+dev = [
+    "pytest>=8.3.0",
+    "pytest-asyncio>=0.24.0",
+    "ruff>=0.8.0",
+]
+
+[project.scripts]
+specaudit = "specaudit.cli:app"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/specaudit"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
