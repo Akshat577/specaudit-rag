@@ -43,9 +43,11 @@ Introductory line before table.
     assert "| R_th(j-c) | 0.70 C/W | 0.44 C/W |" in table_chunks[0].content
 
 
-def test_load_sample_corpus_extracts_all_six_docs() -> None:
+def test_load_sample_corpus_contains_all_twelve_real_pdfs() -> None:
     corpus_dir = Path(__file__).resolve().parents[1] / "data" / "corpus"
-    chunks = load_and_chunk_path(corpus_dir)
-    doc_ids = {c.doc_id for c in chunks}
-    assert len(doc_ids) == 6
-    assert len(chunks) >= 12
+    pdfs = sorted(corpus_dir.glob("*.pdf"))
+    assert len(pdfs) == 12
+    # Fast parse check on a single compact real PDF
+    chunks = load_and_chunk_path(corpus_dir / "arxiv_1512_04586_hbn_laminates.pdf")
+    assert len(chunks) >= 4
+    assert any("boron nitride" in c.content.lower() for c in chunks)

@@ -1,0 +1,28 @@
+[
+  {
+    "parser": "pypdf",
+    "chunks_indexed": 356,
+    "ingest_ms": 30534.67,
+    "hit_rate": 1.0,
+    "hit_count": "52/52",
+    "mrr": 0.9487,
+    "ndcg": 0.9614,
+    "keyword_coverage": 0.8862,
+    "numeric_correctness": 0.8718,
+    "abstention_accuracy": 0.9714,
+    "abstention_count": "68/70"
+  },
+  {
+    "parser": "pymupdf4llm",
+    "chunks_indexed": 426,
+    "ingest_ms": 90132.77,
+    "hit_rate": 1.0,
+    "hit_count": "52/52",
+    "mrr": 0.9776,
+    "ndcg": 0.9817,
+    "keyword_coverage": 0.8846,
+    "numeric_correctness": 0.7285,
+    "abstention_accuracy": 0.9857,
+    "abstention_count": "69/70"
+  }
+]

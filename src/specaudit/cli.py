@@ -11,7 +11,7 @@ from rich.console import Console
 from rich.table import Table
 
 from specaudit.config import get_settings
-from specaudit.eval.evaluator import run_ablation_benchmark
+from specaudit.eval.evaluator import run_ablation_benchmark, run_parser_ablation
 from specaudit.models import QueryRequest, RetrievalMode
 from specaudit.service import SpecAuditService
 
@@ -67,40 +67,51 @@ def query(
 
 @app.command()
 def evaluate(
-    top_k: int = typer.Option(5, help="Top-K cutoff for IR metrics"),
-    gate: bool = typer.Option(False, help="Exit non-zero if CI quality gate fails"),
+    top_k: Annotated[int, typer.Option(help="Top-K cutoff for IR metrics")] = 5,
+    tune_dev: Annotated[bool, typer.Option(help="Tune abstention threshold on dev split only")] = True,
+    llm_judge: Annotated[bool, typer.Option(help="Run LLM-as-a-Judge faithfulness (requires API key)")] = False,
+    gate: Annotated[bool, typer.Option(help="Exit non-zero if CI quality gate fails")] = False,
 ) -> None:
-    """Run ablation benchmark across dense, sparse, hybrid, and hybrid_rerank."""
+    """Tune threshold on dev (if enabled) and run held-out test ablation benchmark."""
     service = SpecAuditService(get_settings())
-    report = run_ablation_benchmark(service=service, top_k=top_k, write_reports=True)
+    report = run_ablation_benchmark(
+        service=service,
+        top_k=top_k,
+        tune_on_dev=tune_dev,
+        use_llm_judge=llm_judge,
+        write_reports=True,
+    )
 
-    table = Table(title=f"SpecAudit RAG Ablation Benchmark (Top-{top_k})")
+    table = Table(
+        title=(
+            f"SpecAudit RAG Held-Out Test Ablation (Top-{top_k} | "
+            f"Threshold={report.score_threshold} | Parser={report.pdf_parser})"
+        )
+    )
     for col in [
         "Mode",
         "Hit@K",
-        "Recall@K",
         "MRR@K",
         "NDCG@K",
         "KW Cov",
-        "Faithfulness",
+        "Num Acc",
+        "Faith",
         "Abstain Acc",
-        "p50 ms",
-        "p95 ms",
+        "p50/p95 ms",
     ]:
         table.add_column(col, justify="right" if col != "Mode" else "left")
 
     for s in report.summaries:
         table.add_row(
             s.mode.value,
-            f"{s.hit_rate_at_k:.3f}",
-            f"{s.mean_recall_at_k:.3f}",
+            f"{s.hit_rate_at_k:.3f} ({s.hit_count_str})",
             f"{s.mrr_at_k:.3f}",
             f"{s.ndcg_at_k:.3f}",
             f"{s.keyword_coverage:.3f}",
+            f"{s.numeric_correctness:.3f}",
             f"{s.faithfulness_score:.3f}",
-            f"{s.abstention_accuracy:.3f}",
-            f"{s.p50_latency_ms:.1f}",
-            f"{s.p95_latency_ms:.1f}",
+            f"{s.abstention_accuracy:.3f} ({s.abstention_count_str})",
+            f"{s.p50_latency_ms:.1f} / {s.p95_latency_ms:.1f}",
         )
     console.print(table)
     for chk in report.gate_checks:
@@ -109,6 +120,31 @@ def evaluate(
 
     if gate and not report.gate_passed:
         raise typer.Exit(code=1)
+
+
+@app.command(name="compare-parsers")
+def compare_parsers(
+    top_k: Annotated[int, typer.Option(help="Top-K cutoff")] = 5,
+    threshold: Annotated[float | None, typer.Option(help="Rerank abstention threshold")] = None,
+) -> None:
+    """Compare pypdf vs pymupdf4llm on the real PDF corpus."""
+    service = SpecAuditService(get_settings())
+    rows = run_parser_ablation(service=service, top_k=top_k, score_threshold=threshold)
+    table = Table(title="PDF Parser Ablation (hybrid_rerank)")
+    for col in ["Parser", "Chunks", "Ingest ms", "Hit@K", "MRR@K", "KW Cov", "Num Acc", "Abstain"]:
+        table.add_column(col, justify="right" if col != "Parser" else "left")
+    for r in rows:
+        table.add_row(
+            r["parser"],
+            str(r["chunks_indexed"]),
+            f"{r['ingest_ms']:.0f}",
+            f"{r['hit_rate']:.3f} ({r['hit_count']})",
+            f"{r['mrr']:.3f}",
+            f"{r['keyword_coverage']:.3f}",
+            f"{r['numeric_correctness']:.3f}",
+            f"{r['abstention_accuracy']:.3f} ({r['abstention_count']})",
+        )
+    console.print(table)
 
 
 @app.command()

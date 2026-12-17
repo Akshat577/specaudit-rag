@@ -5,6 +5,7 @@ from __future__ import annotations
 import time
 import uuid
 from pathlib import Path
+from typing import Literal
 
 from qdrant_client import QdrantClient
 
@@ -74,13 +75,19 @@ class SpecAuditService:
             langfuse_host=self.settings.langfuse_host,
         )
 
-    def ingest_path(self, path: Path | None = None, recreate: bool = False) -> IngestResponse:
+    def ingest_path(
+        self,
+        path: Path | None = None,
+        recreate: bool = False,
+        pdf_parser: Literal["pymupdf4llm", "pypdf"] | None = None,
+    ) -> IngestResponse:
         """Ingest a file or directory into Qdrant."""
         target = path or Path(self.settings.corpus_dir)
         t0 = time.perf_counter()
         if recreate:
             self.store.ensure_collection(recreate=True)
-        chunks = load_and_chunk_path(target)
+        parser = pdf_parser or self.settings.pdf_parser
+        chunks = load_and_chunk_path(target, pdf_parser=parser)
         indexed = self.store.upsert_chunks(chunks)
         doc_count = len({c.doc_id for c in chunks})
         elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 2)

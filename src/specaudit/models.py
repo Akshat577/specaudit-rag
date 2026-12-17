@@ -116,9 +116,10 @@ class EvalCase(BaseModel):
 
     id: str
     query: str
-    category: str  # exact_part_lookup | table_extraction | conceptual | multi_constraint | unanswerable
+    category: str  # exact_part_lookup | table_extraction | paraphrased_concept | multi_constraint | near_miss_negative | unanswerable
     expected_doc_ids: list[str] = Field(default_factory=list)
     expected_keywords: list[str] = Field(default_factory=list)
+    expected_numbers: list[str] = Field(default_factory=list)
     reference_answer: str = ""
     should_abstain: bool = False
 
@@ -135,9 +136,22 @@ class EvalCaseResult(BaseModel):
     reciprocal_rank: float
     ndcg_at_k: float
     keyword_coverage: float
+    numeric_correctness: float
     faithfulness_proxy: float
+    llm_judge_faithfulness: float | None = None
     latency_ms: float
     top_rerank_score: float | None = None
+    retrieved_doc_ids: list[str] = Field(default_factory=list)
+
+
+class ConfidenceInterval(BaseModel):
+    """95% Wilson score confidence interval and raw success counts."""
+
+    hits: int
+    total: int
+    proportion: float
+    ci_low: float
+    ci_high: float
 
 
 class ModeBenchmarkSummary(BaseModel):
@@ -148,12 +162,18 @@ class ModeBenchmarkSummary(BaseModel):
     answerable_cases: int
     unanswerable_cases: int
     hit_rate_at_k: float
+    hit_count_str: str = ""
+    hit_ci_95: ConfidenceInterval | None = None
     mean_recall_at_k: float
     mrr_at_k: float
     ndcg_at_k: float
     keyword_coverage: float
+    numeric_correctness: float
     faithfulness_score: float
+    llm_judge_faithfulness: float | None = None
     abstention_accuracy: float
+    abstention_count_str: str = ""
+    abstention_ci_95: ConfidenceInterval | None = None
     p50_latency_ms: float
     p95_latency_ms: float
 
@@ -162,8 +182,12 @@ class BenchmarkReport(BaseModel):
     """Complete ablation benchmark report across all tested retrieval modes."""
 
     generated_at: str
+    dataset_split: str = "test"
+    pdf_parser: str = "pymupdf4llm"
     top_k: int
     score_threshold: float
+    threshold_tuned_on_dev: bool = False
+    dev_abstention_count_str: str = ""
     summaries: list[ModeBenchmarkSummary]
     gate_passed: bool
     gate_checks: list[str]

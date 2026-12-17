@@ -172,11 +172,11 @@
         <button id="runBtn">Run Audit</button>
       </div>
       <div class="presets">
-        <button class="preset-btn" data-q="Compare R_DS(on) at Tj=150°C and R_th(j-c) between SCT3080AL and SCT3040KL.">Part Table Lookup (SCT3080AL vs SCT3040KL)</button>
-        <button class="preset-btn" data-q="What triggers fault code FLT-104 on BMS-CTRL-X4 and what is its recovery cooldown?">Fault Code (FLT-104)</button>
-        <button class="preset-btn" data-q="How does ambient humidity affect LLZO-TA-998 interfacial ASR and how is the surface restored before Li lamination?">Conceptual + Process (LLZO)</button>
-        <button class="preset-btn" data-q="Which TIM should be selected for a non-isolated 800 V TO-247 MOSFET drain tab: PCM-780 or TIM-BN-450, and why?">Multi-Constraint TIM Selection</button>
-        <button class="preset-btn" data-q="What is the wheel lug nut torque specification for a 2024 Tesla Model 3 Performance?">Out-of-Scope Abstention Test</button>
+        <button class="preset-btn" data-q="Which of the five ROHM SiC MOSFETs (SCT3030AL, SCT3040KL, SCT3060AL, SCT3080AL, SCT3120AL) is rated for 1200 V VDSS, and what are its RDS(on) and ID at 25°C?">Exact Part Lookup (ROHM 1200V)</button>
+        <button class="preset-btn" data-q="In Table 3 of the Inconel 718 paper, which heat treatment achieves the highest UTS while maintaining elongation above 15%?">Inconel 718 Table 3</button>
+        <button class="preset-btn" data-q="What physical mechanism explains why adding bismuth lets garnet oxide pellets densify rapidly below 900°C?">Bi-LLZO Paraphrased Concept</button>
+        <button class="preset-btn" data-q="What is the typical RDS(on) at 25°C and gate threshold voltage VGS(th) for ROHM SCT3080AR?">Near-Miss Negative (SCT3080AR)</button>
+        <button class="preset-btn" data-q="What is the torque specification for rear brake caliper bolts on a 2024 Tesla Model 3?">Out-of-Scope Abstention</button>
       </div>
     </section>
 
@@ -197,7 +197,7 @@
 
     <section class="card">
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;flex-wrap:wrap;gap:10px;">
-        <h2 style="margin:0;">Ablation Benchmark (22-Query Golden Set)</h2>
+        <h2 style="margin:0;">Held-Out Test Ablation (70 Queries, Dev-Tuned Threshold)</h2>
         <div style="display:flex;gap:8px;align-items:center;">
           <input id="uploadInput" type="file" accept=".md,.txt,.pdf" style="font-size:12px;" />
           <button id="uploadBtn" class="secondary">Upload Spec</button>
@@ -287,25 +287,25 @@
       const rows = data.summaries.map(s => `
         <tr>
           <td><code>${s.mode}</code></td>
-          <td>${s.hit_rate_at_k.toFixed(3)}</td>
-          <td>${s.mean_recall_at_k.toFixed(3)}</td>
+          <td>${s.hit_rate_at_k.toFixed(3)} (${s.hit_count_str || ""})</td>
           <td>${s.mrr_at_k.toFixed(3)}</td>
           <td>${s.ndcg_at_k.toFixed(3)}</td>
           <td>${s.keyword_coverage.toFixed(3)}</td>
+          <td>${(s.numeric_correctness ?? 0).toFixed(3)}</td>
           <td>${s.faithfulness_score.toFixed(3)}</td>
-          <td>${s.abstention_accuracy.toFixed(3)}</td>
-          <td>${s.p50_latency_ms.toFixed(1)}</td>
-          <td>${s.p95_latency_ms.toFixed(1)}</td>
+          <td>${s.abstention_accuracy.toFixed(3)} (${s.abstention_count_str || ""})</td>
+          <td>${s.p50_latency_ms.toFixed(1)} / ${s.p95_latency_ms.toFixed(1)}</td>
         </tr>`).join("");
       box.innerHTML = `
         <div class="metric-row">
           <span class="pill ${data.gate_passed ? "ok" : "abstain"}">Gate: ${data.gate_passed ? "PASSED" : "FAILED"}</span>
+          <span class="pill">Parser: ${data.pdf_parser || "pymupdf4llm"}</span>
           <span class="pill">Top-K: ${data.top_k}</span>
-          <span class="pill">Threshold: ${data.score_threshold}</span>
+          <span class="pill">Threshold: ${data.score_threshold} (dev-tuned: ${data.threshold_tuned_on_dev})</span>
         </div>
         <table>
           <thead>
-            <tr><th>Mode</th><th>Hit@K</th><th>Recall@K</th><th>MRR@K</th><th>NDCG@K</th><th>KW Cov</th><th>Faithfulness</th><th>Abstain Acc</th><th>p50 ms</th><th>p95 ms</th></tr>
+            <tr><th>Mode</th><th>Hit@K</th><th>MRR@K</th><th>NDCG@K</th><th>KW Cov</th><th>Num Acc</th><th>Faith</th><th>Abstain Acc</th><th>p50 / p95 ms</th></tr>
           </thead>
           <tbody>${rows}</tbody>
         </table>`;

@@ -93,6 +93,14 @@ def create_app(
             )
         return run_ablation_benchmark(service=svc, write_reports=True)
 
+    @application.get("/api/parser-ablation")
+    async def get_parser_ablation() -> dict[str, Any]:
+        svc = _svc()
+        p_file = Path(svc.settings.reports_dir) / "parser_ablation.json"
+        if not p_file.exists():
+            return {"rows": []}
+        return {"rows": json.loads(p_file.read_text(encoding="utf-8"))}
+
     @application.get("/api/traces")
     async def get_traces(limit: int = 20) -> dict[str, Any]:
         return {"traces": _svc().tracer.read_recent(limit=limit)}

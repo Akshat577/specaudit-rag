@@ -93,17 +93,21 @@ class AnswerGenerator:
         return self._generate_extractive(query, chunks)
 
     def _generate_extractive(self, query: str, chunks: list[RetrievedChunk]) -> GeneratedAnswer:
-        """Deterministic grounded synthesis from top retrieved chunks (zero-API mode)."""
+        """Deterministic table-aware synthesis from top retrieved chunks (zero-API mode)."""
         q_tokens = set(TOKEN_RE.findall(query.lower()))
-        candidate_lines: list[tuple[int, str, RetrievedChunk]] = []
+        candidate_lines: list[tuple[float, str, RetrievedChunk]] = []
 
-        for ch in chunks[:3]:
+        for rank_idx, ch in enumerate(chunks[:5]):
+            rank_bonus = max(0.0, 1.5 - 0.3 * rank_idx)
             for raw_line in ch.content.splitlines():
                 line = raw_line.strip()
                 if not line or line.startswith("[") or set(line) <= {"|", "-", ":", " "}:
                     continue
                 overlap = len(q_tokens & set(TOKEN_RE.findall(line.lower())))
-                candidate_lines.append((overlap, line, ch))
+                has_digits = 1.0 if any(c.isdigit() for c in line) else 0.0
+                table_bonus = 1.2 if (line.startswith("|") and has_digits) else 0.0
+                score = overlap + table_bonus + 0.5 * has_digits + rank_bonus
+                candidate_lines.append((score, line, ch))
 
         candidate_lines.sort(key=lambda item: item[0], reverse=True)
         selected_bullets: list[str] = []
@@ -116,7 +120,7 @@ class AnswerGenerator:
             seen_lines.add(line)
             selected_bullets.append(f"- {line} [{ch.doc_title} § {ch.section}]")
             cited_chunks[ch.chunk_id] = ch
-            if len(selected_bullets) >= 4:
+            if len(selected_bullets) >= 8:
                 break
 
         if not selected_bullets:

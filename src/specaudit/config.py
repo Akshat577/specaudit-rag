@@ -53,9 +53,12 @@ class Settings(BaseSettings):
     langfuse_host: str = "https://cloud.langfuse.com"
     trace_log_path: str = "./data/traces/traces.jsonl"
 
-    # Corpus & eval paths
+    # Corpus, parser & eval paths
+    pdf_parser: Literal["pymupdf4llm", "pypdf"] = "pymupdf4llm"
     corpus_dir: str = "./data/corpus"
-    golden_dataset_path: str = "./data/eval/golden_dataset.json"
+    golden_dataset_path: str = "./data/eval/test_dataset.json"
+    dev_dataset_path: str = "./data/eval/dev_dataset.json"
+    test_dataset_path: str = "./data/eval/test_dataset.json"
     reports_dir: str = "./reports"
 
     def ensure_dirs(self) -> None:

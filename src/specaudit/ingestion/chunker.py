@@ -1,39 +1,63 @@
-"""Section-aware, table-preserving document loader and chunker."""
+"""Section-aware, table-preserving document loader and chunker (pymupdf4llm + pypdf)."""
 
 from __future__ import annotations
 
 import hashlib
 import re
+import unicodedata
 from pathlib import Path
+from typing import Literal
 
 from pypdf import PdfReader
 
 from specaudit.models import DocumentChunk
 
-# Matches engineering part numbers, fault codes, and standards (e.g., SCT3080AL, LFP-48V-100AH, TIM-BN-450, LLZO-TA-998)
+# Matches engineering part numbers, fault codes, alloys, and standards (e.g., SCT3080AL, Ti-6Al-4V, Inconel 718)
 PART_NUMBER_PATTERN = re.compile(
-    r"\b(?:[A-Z]{2,6}(?:[-_][A-Z0-9]{1,6})*[-_]?\d{1,5}[A-Z0-9-]*|[A-Z]+\d+[A-Z]+\d*)\b"
+    r"\b(?:[A-Z]{2,6}(?:[-_][A-Z0-9]{1,6})*[-_]?\d{1,5}[A-Z0-9-]*|[A-Z]+\d+[A-Z]+\d*|Ti-\d+Al-\d+V|Inconel\s*\d+)\b"
 )
 HEADING_PATTERN = re.compile(r"^(#{1,4})\s+(.+?)\s*$")
+HTML_COMMENT_RE = re.compile(r"<!--.*?-->", re.DOTALL)
+BR_TAG_RE = re.compile(r"<br\s*/?>", re.IGNORECASE)
+BOLD_WRAP_RE = re.compile(r"\*\*(.+?)\*\*")
 
 
 def extract_part_numbers(text: str) -> list[str]:
-    """Extract unique engineering part numbers, fault codes, and standard IDs."""
+    """Extract unique engineering part numbers, alloy grades, and standard IDs."""
     matches = PART_NUMBER_PATTERN.findall(text)
     stopwords = {"COVID", "HTTP", "HTTPS", "JSON", "YAML", "HTML", "UTF8", "SHA256"}
     seen: set[str] = set()
     ordered: list[str] = []
     for m in matches:
-        if m in stopwords or len(m) < 4:
+        clean = re.sub(r"\s+", " ", m.strip())
+        if clean in stopwords or len(clean) < 4:
             continue
-        if m not in seen:
-            seen.add(m)
-            ordered.append(m)
+        if clean not in seen:
+            seen.add(clean)
+            ordered.append(clean)
     return ordered[:15]
 
 
 def _estimate_tokens(text: str) -> int:
     return max(1, len(text.split()) * 4 // 3)
+
+
+BOILERPLATE_LINE_RE = re.compile(
+    r"^(?:www\.rohm\.com.*|TSQ\d+.*|\d+/\d+|Datasheet)$",
+    re.IGNORECASE,
+)
+
+
+def _clean_markdown_artifacts(text: str) -> str:
+    """Normalize Unicode math digits/ligatures (NFKC), strip boilerplate footers & OCR comments."""
+    cleaned = unicodedata.normalize("NFKC", text)
+    cleaned = HTML_COMMENT_RE.sub("", cleaned)
+    cleaned = BR_TAG_RE.sub(" ", cleaned)
+    cleaned = cleaned.replace("<mark>", "").replace("</mark>", "")
+    filtered_lines = [
+        ln for ln in cleaned.splitlines() if not BOILERPLATE_LINE_RE.match(ln.strip())
+    ]
+    return "\n".join(filtered_lines)
 
 
 def _split_markdown_blocks(section_text: str) -> list[tuple[str, bool]]:
@@ -90,14 +114,16 @@ def chunk_markdown_document(
     doc_id: str,
     doc_title: str,
     source_path: str,
+    page: int = 1,
+    starting_chunk_idx: int = 0,
     max_words: int = 240,
     overlap_words: int = 35,
 ) -> list[DocumentChunk]:
     """Chunk a Markdown technical spec preserving sections, parent context, and tables."""
-    lines = text.splitlines()
+    lines = _clean_markdown_artifacts(text).splitlines()
     sections: list[tuple[str, str, list[str]]] = []
     heading_stack: dict[int, str] = {}
-    current_section = "Overview"
+    current_section = f"Page {page}" if page > 1 else "Overview"
     current_parent = doc_title
     current_lines: list[str] = []
 
@@ -107,7 +133,7 @@ def chunk_markdown_document(
             if current_lines and "\n".join(current_lines).strip():
                 sections.append((current_section, current_parent, current_lines))
             level = len(m.group(1))
-            title = m.group(2).strip()
+            title = BOLD_WRAP_RE.sub(r"\1", m.group(2).strip())
             heading_stack[level] = title
             for deeper in [k for k in heading_stack if k > level]:
                 del heading_stack[deeper]
@@ -121,7 +147,7 @@ def chunk_markdown_document(
         sections.append((current_section, current_parent, current_lines))
 
     chunks: list[DocumentChunk] = []
-    chunk_idx = 0
+    chunk_idx = starting_chunk_idx
 
     for section_name, parent_ctx, sec_lines in sections:
         blocks = _split_markdown_blocks("\n".join(sec_lines))
@@ -136,8 +162,7 @@ def chunk_markdown_document(
         for block_text, is_table in blocks:
             block_words = len(block_text.split())
             if is_table:
-                # Keep tables attached to brief preceding context if small, else standalone
-                if cur_parts and cur_words + block_words <= max_words + 90:
+                if cur_parts and cur_words + block_words <= max_words + 120:
                     cur_parts.append(block_text)
                     cur_words += block_words
                     cur_has_table = True
@@ -152,7 +177,6 @@ def chunk_markdown_document(
 
             if cur_parts and cur_words + block_words > max_words:
                 grouped.append(("\n\n".join(cur_parts), cur_has_table))
-                # Word overlap from tail of previous group
                 prev_words = " ".join(cur_parts).split()
                 tail = " ".join(prev_words[-overlap_words:]) if overlap_words > 0 else ""
                 cur_parts = [tail, block_text] if tail else [block_text]
@@ -166,18 +190,20 @@ def chunk_markdown_document(
             grouped.append(("\n\n".join(cur_parts), cur_has_table))
 
         for content, has_table in grouped:
-            enriched = f"[{doc_title} | {parent_ctx}]\n{content}"
+            if not has_table and len(content.split()) < 10:
+                continue
+            enriched = f"[{doc_title} | Page {page} | {parent_ctx}]\n{content}"
             part_nums = extract_part_numbers(enriched)
-            digest = hashlib.sha1(f"{doc_id}:{chunk_idx}:{content[:80]}".encode()).hexdigest()[:12]
+            digest = hashlib.sha1(f"{doc_id}:p{page}:{chunk_idx}:{content[:80]}".encode()).hexdigest()[:12]
             chunks.append(
                 DocumentChunk(
-                    chunk_id=f"{doc_id}__{chunk_idx:03d}_{digest}",
+                    chunk_id=f"{doc_id}__p{page}_{chunk_idx:03d}_{digest}",
                     doc_id=doc_id,
                     doc_title=doc_title,
                     source_path=source_path,
                     section=section_name,
                     parent_context=parent_ctx,
-                    page=1,
+                    page=page,
                     chunk_index=chunk_idx,
                     content=enriched,
                     part_numbers=part_nums,
@@ -185,6 +211,7 @@ def chunk_markdown_document(
                     token_estimate=_estimate_tokens(enriched),
                     metadata={
                         "doc_id": doc_id,
+                        "page": page,
                         "section": section_name,
                         "has_table": has_table,
                         "part_numbers": part_nums,
@@ -196,14 +223,14 @@ def chunk_markdown_document(
     return chunks
 
 
-def chunk_pdf_document(
+def _chunk_pdf_pypdf(
     file_path: Path,
     doc_id: str,
     doc_title: str,
     max_words: int = 240,
     overlap_words: int = 35,
 ) -> list[DocumentChunk]:
-    """Extract and chunk a PDF page-by-page with overlap."""
+    """Baseline plain-text PDF extractor using pypdf."""
     reader = PdfReader(str(file_path))
     chunks: list[DocumentChunk] = []
     chunk_idx = 0
@@ -249,20 +276,90 @@ def chunk_pdf_document(
     return chunks
 
 
-def load_and_chunk_path(path: Path) -> list[DocumentChunk]:
+def _chunk_pdf_pymupdf4llm(
+    file_path: Path,
+    doc_id: str,
+    doc_title: str,
+    max_words: int = 240,
+    overlap_words: int = 35,
+) -> list[DocumentChunk]:
+    """Table-aware Markdown PDF extraction using pymupdf4llm."""
+    import pymupdf4llm
+
+    pages = pymupdf4llm.to_markdown(str(file_path), page_chunks=True, use_ocr=False)
+    chunks: list[DocumentChunk] = []
+    chunk_idx = 0
+
+    for page_num, page_obj in enumerate(pages, start=1):
+        md_text = (page_obj.get("text") or "").strip()
+        if not md_text:
+            continue
+        if page_num == 1:
+            for line in md_text.splitlines():
+                if m := HEADING_PATTERN.match(line):
+                    candidate = BOLD_WRAP_RE.sub(r"\1", m.group(2).strip())
+                    if len(candidate) > 3 and candidate.lower() not in {"abstract", "introduction"}:
+                        doc_title = candidate
+                        break
+        page_chunks = chunk_markdown_document(
+            text=md_text,
+            doc_id=doc_id,
+            doc_title=doc_title,
+            source_path=str(file_path),
+            page=page_num,
+            starting_chunk_idx=chunk_idx,
+            max_words=max_words,
+            overlap_words=overlap_words,
+        )
+        chunks.extend(page_chunks)
+        chunk_idx += len(page_chunks)
+
+    return chunks
+
+
+def chunk_pdf_document(
+    file_path: Path,
+    doc_id: str,
+    doc_title: str,
+    parser: Literal["pymupdf4llm", "pypdf"] = "pymupdf4llm",
+    max_words: int = 240,
+    overlap_words: int = 35,
+) -> list[DocumentChunk]:
+    """Extract and chunk a PDF using either pymupdf4llm (table-aware) or pypdf (baseline)."""
+    if parser == "pypdf":
+        return _chunk_pdf_pypdf(
+            file_path=file_path,
+            doc_id=doc_id,
+            doc_title=doc_title,
+            max_words=max_words,
+            overlap_words=overlap_words,
+        )
+    return _chunk_pdf_pymupdf4llm(
+        file_path=file_path,
+        doc_id=doc_id,
+        doc_title=doc_title,
+        max_words=max_words,
+        overlap_words=overlap_words,
+    )
+
+
+def load_and_chunk_path(
+    path: Path,
+    pdf_parser: Literal["pymupdf4llm", "pypdf"] = "pymupdf4llm",
+) -> list[DocumentChunk]:
     """Load a single file (.md, .txt, .pdf) or recursively load a directory."""
     if path.is_dir():
         all_chunks: list[DocumentChunk] = []
         for file_path in sorted(path.rglob("*")):
             if file_path.is_file() and file_path.suffix.lower() in {".md", ".txt", ".pdf"}:
-                all_chunks.extend(load_and_chunk_path(file_path))
+                all_chunks.extend(load_and_chunk_path(file_path, pdf_parser=pdf_parser))
         return all_chunks
 
     doc_id = re.sub(r"[^a-zA-Z0-9_-]+", "_", path.stem).lower()
     suffix = path.suffix.lower()
     if suffix == ".pdf":
         title = path.stem.replace("_", " ").replace("-", " ").title()
-        return chunk_pdf_document(path, doc_id=doc_id, doc_title=title)
+        return chunk_pdf_document(path, doc_id=doc_id, doc_title=title, parser=pdf_parser)
 
     text = path.read_text(encoding="utf-8")
     first_heading = next(
